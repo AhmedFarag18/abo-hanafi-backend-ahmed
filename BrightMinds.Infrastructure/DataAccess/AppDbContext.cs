@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 
 namespace Blendd.Infrastructure.DataAccess
 {
-    public class AppDbContext:IdentityDbContext<AppUser>
+    public partial class AppDbContext:IdentityDbContext<AppUser>
     {
 
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)

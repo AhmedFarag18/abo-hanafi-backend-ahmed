@@ -43,7 +43,7 @@ namespace BrightMinds.Services.Services
         private string GetFullImageUrl(string relativePath)
         {
             if (string.IsNullOrEmpty(relativePath)) return null;
-            var baseUrl = _configuration["ApiBaseUrl"];
+            var baseUrl = _configuration["ApiBaseUrl"] ?? "https://hanafy.runasp.net";
             return $"{baseUrl}/{relativePath}";
         }
 

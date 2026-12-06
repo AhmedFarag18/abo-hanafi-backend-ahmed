@@ -9,6 +9,7 @@ using BrightMinds.Services.IServices;
 using BrightMinds.Services.SpecificationParams;
 using Library.Services.Dtos;
 using Mapster;
+using System.Net;
 
 namespace BrightMinds.Services.Services
 {
@@ -244,14 +245,29 @@ namespace BrightMinds.Services.Services
 
         public async Task<Response> GetAllAsync(RecipeSpecParams specParams)
         {
-            var spec = new RecipeSpecifications(specParams, null, false);
-            var data = await _unitOfWork.RecipeRepository.GetAllWithSpecAsync(spec);
-            var count = await _unitOfWork.RecipeRepository.GetCountWithSpecAsync(new RecipeSpecifications(specParams, null, true));
-            var result = data.Adapt<List<RecipeDetailsDto>>();
-            foreach (var item in result)
-                await IncludeRecipePrices(item);
+            try
+            {
 
-            return new Response { StatusCode = 200, Message = "تم استعادة بيانات الوصفات بنجاح", Data = new Pagination(specParams.PageSize, specParams.PageIndex, count, result) };
+
+                var spec = new RecipeSpecifications(specParams, null, false);
+                var data = await _unitOfWork.RecipeRepository.GetAllWithSpecAsync(spec);
+                var count = await _unitOfWork.RecipeRepository.GetCountWithSpecAsync(new RecipeSpecifications(specParams, null, true));
+                var result = data.Adapt<List<RecipeDetailsDto>>();
+                foreach (var item in result)
+                    await IncludeRecipePrices(item);
+
+                return new Response { StatusCode = 200, Message = "تم استعادة بيانات الوصفات بنجاح", Data = new Pagination(specParams.PageSize, specParams.PageIndex, count, result) };
+
+            }
+            catch (Exception ex)
+            {
+                return new Response
+                {
+                    StatusCode = 500,
+                    Message = ex.InnerException?.Message ?? ex.Message,
+                    Data = ex.ToString()
+                };
+            }
         }
 
         public async Task<Response> GetByIdAsync(int id)
@@ -265,11 +281,257 @@ namespace BrightMinds.Services.Services
             return new Response { StatusCode = 200, Message = "تم استعادة الوصفة بنجاح", Data = result };
         }
 
-        public async Task<Response> AddRecipePortions(RecipePortionDto recipePortions) => throw new NotImplementedException();
-        public async Task<Response> GetAllRecipesPortions(RecipePortionsSpecParams specParams) => throw new NotImplementedException();
-        public async Task<Response> GetRecipePortionById(int id) => throw new NotImplementedException();
-        public async Task<Response> UpdateRecipePortion(RecipePortionDto dto) => throw new NotImplementedException();
-        public async Task<Response> DeleteRecipePortion(int id) => throw new NotImplementedException();
-        public async Task<Response> DeleteAllRecipePortions(int recipeId) => throw new NotImplementedException();
+        public async Task<Response> AddRecipePortions(RecipePortionDto recipePortions)
+        {
+            var recipe = await _unitOfWork.RecipeRepository.GetAsync(recipePortions.RecipeId);
+            if (recipe == null || recipe.IsDeleted)
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    Message = "الوصفة مش موجودة"
+                };
+
+            if (recipe.IsSubRecipe)
+            {
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = "مينفعش الوصفة الفرعية يكون ليها احجام مختلفة"
+                };
+            }
+
+            if (!recipe.IsFlexible)
+            {
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = "مينفعش الوصفة الثابتة يكون ليها احجام مختلفة"
+                };
+            }
+
+            foreach (var portion in recipePortions.Portions)
+            {
+                recipe.Portions.Add(new RecipePortion()
+                {
+                    Name = portion.Name,
+                    SizeInGrams = portion.SizeInGrams,
+                    Recipe = recipe,
+
+                    CategoryId = portion.CategoryId
+
+                });
+            }
+            _unitOfWork.RecipeRepository.Update(recipe);
+            await _unitOfWork.CompleteAsync();
+
+            return new Response()
+            {
+                StatusCode = (int)HttpStatusCode.OK,
+                Message = "تم اضافة تقسيمات الوصفة بنجاح"
+            };
+        }
+        public async Task<Response> GetAllRecipesPortions(RecipePortionsSpecParams specParams)
+        {
+            var spec = new RecipePortionSpecifications(specParams, false);
+            var data = await _unitOfWork.RecipePortionRepository.GetAllWithSpecAsync(spec);
+
+            var countSpec = new RecipePortionSpecifications(specParams, true);
+            var count = await _unitOfWork.RecipePortionRepository.GetCountWithSpecAsync(countSpec);
+
+            var result = data.GroupBy(x => x.RecipeId)
+                             .Select(x =>
+                             {
+                                 var recipeName = x.First().Recipe.Name;
+
+                                 return new RecipePortionsDetailsDto()
+                                 {
+                                     RecipeId = x.Key,
+                                     RecipeName = recipeName,
+                                     Portions = x.ToList().Adapt<List<PortionDetailsDto>>()
+                                 };
+                             });
+
+            var pagination = new Pagination(specParams.PageSize, specParams.PageIndex, count, result);
+
+            return new Response()
+            {
+                StatusCode = (int)HttpStatusCode.OK,
+                Message = "تم استرجاع تقسيمات الوصفات بنجاح",
+                Data = pagination
+            };
+        }
+        public async Task<Response> GetRecipePortionById(int id)
+        {
+            var recipePortion = await _unitOfWork.RecipePortionRepository.GetWithSpecAsync(new RecipePortionIncludesSpecifications(id));
+            if (recipePortion == null || recipePortion.Recipe == null || recipePortion.Recipe.IsDeleted)
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    Message = "التقسيمة مش موجودة"
+                };
+
+            var result = new RecipePortionsDetailsDto()
+            {
+                RecipeId = recipePortion.RecipeId,
+                RecipeName = recipePortion.Recipe.Name
+            };
+            result.Portions.Add(recipePortion.Adapt<PortionDetailsDto>());
+
+            return new Response()
+            {
+                StatusCode = (int)HttpStatusCode.OK,
+                Message = "تم استرجاع التقسيمة بنجاح",
+                Data = result
+            };
+        }
+
+        public async Task<Response> UpdateRecipePortion(RecipePortionDto recipePortionDto)
+        {
+            var recipe = await _unitOfWork.RecipeRepository.GetWithSpecAsync(new RecipeSpecifications(null, recipePortionDto.RecipeId, false));
+            if (recipe == null || recipe.IsDeleted)
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    Message = "الوصفة مش موجودة"
+                };
+
+            if (recipe.IsSubRecipe)
+            {
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = "مينفعش الوصفة الفرعية يكون ليها احجام مختلفة"
+                };
+            }
+
+            if (!recipe.IsFlexible)
+            {
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = "مينفعش الوصفة الثابتة يكون ليها احجام مختلفة"
+                };
+            }
+
+            _unitOfWork.RecipePortionRepository.DeleteRange(recipe.Portions);
+            foreach (var portion in recipePortionDto.Portions)
+            {
+                recipe.Portions.Add(new RecipePortion()
+                {
+                    Name = portion.Name,
+                    SizeInGrams = portion.SizeInGrams,
+                    Recipe = recipe
+                });
+            }
+            _unitOfWork.RecipeRepository.Update(recipe);
+            await _unitOfWork.CompleteAsync();
+
+            var result = new RecipePortionsDetailsDto()
+            {
+                RecipeId = recipe.Id,
+                RecipeName = recipe.Name
+            };
+            result.Portions = recipe.Portions.Adapt<List<PortionDetailsDto>>();
+
+            return new Response()
+            {
+                StatusCode = (int)HttpStatusCode.OK,
+                Message = "تم تعديل تقسيمة الوصفة بنجاح",
+                Data = result
+            };
+        }
+
+        public async Task<Response> DeleteRecipePortion(int id)
+        {
+            var recipePortion = await _unitOfWork.RecipePortionRepository.GetAsync(id);
+            if (recipePortion == null)
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    Message = "التقسيمة مش موجودة"
+                };
+
+            _unitOfWork.RecipePortionRepository.Delete(recipePortion);
+
+            await _unitOfWork.CompleteAsync();
+
+            return new Response()
+            {
+                StatusCode = (int)HttpStatusCode.OK,
+                Message = "تم حذف التقسيمة بنجاح"
+            };
+        }
+
+        public async Task<Response> DeleteAllRecipePortions(int recipeId)
+        {
+            var recipe = await _unitOfWork.RecipeRepository.GetWithSpecAsync(new RecipeSpecifications(null, recipeId, false));
+            if (recipe == null)
+                return new Response()
+                {
+                    StatusCode = (int)HttpStatusCode.NotFound,
+                    Message = "الوصفة مش موجودة"
+                };
+
+            _unitOfWork.RecipePortionRepository.DeleteRange(recipe.Portions);
+            _unitOfWork.RecipeRepository.Update(recipe);
+            await _unitOfWork.CompleteAsync();
+
+            return new Response()
+            {
+                StatusCode = (int)HttpStatusCode.OK,
+                Message = "تم حذف تقسيمات الوصفة بنجاح"
+            };
+        }
+
+        private (decimal PricePerUnit, decimal? PricePerKg, string DisplayUnit) CalculatePricePerUnitWithDetails(RawMaterial rawMaterial)
+        {
+            if (rawMaterial.ContainerSize <= 0)
+                return (0, null, rawMaterial.UnitType.ToString());
+
+            if (rawMaterial.HandlingType == HandlingType.WeightOnly &&
+                rawMaterial.UnitWeightInKg.HasValue &&
+                rawMaterial.UnitWeightInKg.Value > 0)
+            {
+                var totalWeightInKg = rawMaterial.ContainerSize * rawMaterial.UnitWeightInKg.Value;
+                var pricePerKg = rawMaterial.TotalContainerPrice / totalWeightInKg;
+
+                if (rawMaterial.UnitType == UnitType.g)
+                {
+                    var pricePerGram = pricePerKg / 1000;
+                    return (pricePerGram, pricePerKg, "g");
+                }
+                else
+                {
+                    return (pricePerKg, pricePerKg, "kg");
+                }
+            }
+
+            if (rawMaterial.HandlingType == HandlingType.CountAndWeight &&
+                rawMaterial.UnitWeightInKg.HasValue &&
+                rawMaterial.UnitWeightInKg.Value > 0)
+            {
+                var totalWeight = rawMaterial.ContainerSize * rawMaterial.UnitWeightInKg.Value;
+                var pricePerKg = totalWeight > 0 ? rawMaterial.TotalContainerPrice / totalWeight : 0;
+
+                if (rawMaterial.UnitType == UnitType.kg || rawMaterial.UnitType == UnitType.g)
+                {
+                    if (rawMaterial.UnitType == UnitType.g)
+                    {
+                        var pricePerGram = pricePerKg / 1000;
+                        return (pricePerGram, pricePerKg, "g");
+                    }
+                    return (pricePerKg, pricePerKg, "kg");
+                }
+                else
+                {
+                    var pricePerUnit = pricePerKg * rawMaterial.UnitWeightInKg.Value;
+                    return (pricePerUnit, pricePerKg, rawMaterial.UnitType.ToString());
+                }
+            }
+
+            var price = rawMaterial.TotalContainerPrice / rawMaterial.ContainerSize;
+            return (price, null, rawMaterial.UnitType.ToString());
+
+        }
     }
 }

@@ -8,7 +8,7 @@ namespace BrightMinds.Services.Dtos.FinalProductDtos
     {
         [Required]
         public string Name { get; set; }
-        public string Description { get; set; }
+        public string? Description { get; set; }
 
         [GreaterThanZero(ErrorMessage = "سعر البيع لازم يكون اكبر من الصفر")]
         public decimal SellingPrice { get; set; }

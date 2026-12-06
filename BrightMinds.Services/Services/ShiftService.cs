@@ -66,36 +66,107 @@ namespace BrightMinds.Services.Services
             return new Response { StatusCode = 200, Message = "تم بدأ الشيفت بنجاح", Data = new { Id = shift.Id } };
         }
 
+
         public async Task<Response> CloseShift()
         {
             var context = _contextAccessor.HttpContext;
-            var shift = context?.GetActiveShift();
-            if (shift == null)
-                return new Response { StatusCode = 404, Message = "لازم تبدأ شيفت الاول" };
 
-            var userId = context?.User?.FindFirstValue(ClaimTypes.NameIdentifier);
-            if (string.IsNullOrWhiteSpace(userId))
-                return new Response { StatusCode = 401, Message = "سجل دخول الاول" };
-            if (shift.UserId != userId)
-                return new Response { StatusCode = 401, Message = "الموظف الى بدأ الشيفت لازم هو الي ينهيه، لو بتواجهك اى مشكلة كلم مدير النظام" };
-            if (shift.Status != ShiftStatus.Opened)
-                return new Response { StatusCode = 400, Message = shift.Status == ShiftStatus.ForcedClosedByAdmin ? "الشيفت تم غلقه بالفعل من قبل مسؤول النظام" : "تم غلق الشيفت بالفعل" };
-
-            var histories = await _unitOfWork.WithdrawHistoryRepository.GetAllWithSpecAsync(new WithdrawHistorySpecifications(shift));
-            var unrecorded = histories.SelectMany(history => history.WithdrawItems).Where(item => !item.ConsumedQuantity.HasValue).ToList();
-            if (unrecorded.Count > 0)
+            if (context == null)
             {
-                var names = string.Join("، ", unrecorded.Select(item => $"{item.Name} (الكمية: {item.Quantity})"));
-                return new Response { StatusCode = 400, Message = $"لا يمكن إغلاق الشيفت قبل تسجيل الاستهلاك للعناصر التالية: {names}" };
+                return new Response
+                {
+                    StatusCode = 401,
+                    Message = "سجل دخول الأول"
+                };
             }
 
+            var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                return new Response
+                {
+                    StatusCode = 401,
+                    Message = "سجل دخول الأول"
+                };
+            }
+
+            // البحث عن الشيفت المفتوح الخاص بالمستخدم
+            var shifts = await _unitOfWork.ShiftRepository.GetAllAsync();
+
+            var shift = shifts.FirstOrDefault(s =>
+                s.UserId == userId &&
+                s.Status == ShiftStatus.Opened);
+
+            if (shift == null)
+            {
+                return new Response
+                {
+                    StatusCode = 404,
+                    Message = "لازم تبدأ شيفت الأول"
+                };
+            }
+
+            if (shift.UserId != userId)
+            {
+                return new Response
+                {
+                    StatusCode = 401,
+                    Message = "الموظف اللي بدأ الشيفت لازم هو اللي ينهيه، لو بتواجهك أي مشكلة كلم مدير النظام"
+                };
+            }
+
+            if (shift.Status != ShiftStatus.Opened)
+            {
+                return new Response
+                {
+                    StatusCode = 400,
+                    Message = shift.Status == ShiftStatus.ForcedClosedByAdmin
+                        ? "الشيفت تم غلقه بالفعل من قبل مسؤول النظام"
+                        : "تم غلق الشيفت بالفعل"
+                };
+            }
+
+            // التأكد من تسجيل استهلاك جميع العناصر المسحوبة
+            var histories = await _unitOfWork.WithdrawHistoryRepository
+                .GetAllWithSpecAsync(new WithdrawHistorySpecifications(shift));
+
+            var unrecorded = histories
+                .SelectMany(history => history.WithdrawItems)
+                .Where(item => !item.ConsumedQuantity.HasValue)
+                .ToList();
+
+            if (unrecorded.Count > 0)
+            {
+                var names = string.Join("، ", unrecorded.Select(item =>
+                    $"{item.Name} (الكمية: {item.Quantity})"));
+
+                return new Response
+                {
+                    StatusCode = 400,
+                    Message = $"لا يمكن إغلاق الشيفت قبل تسجيل الاستهلاك للعناصر التالية: {names}"
+                };
+            }
+
+            // إغلاق الشيفت
             shift.EndTimeStamp = DateTime.UtcNow;
             shift.Status = ShiftStatus.Closed;
-            shift.TotalHours = (shift.EndTimeStamp - shift.StartTimeStamp).Value.TotalHours;
+
+            // StartTimeStamp و EndTimeStamp من نوع DateTime
+            shift.TotalHours =
+                (shift.EndTimeStamp.Value - shift.StartTimeStamp).TotalHours;
+
             _unitOfWork.ShiftRepository.Update(shift);
+
             await _unitOfWork.CompleteAsync();
-            return new Response { StatusCode = 200, Message = "تم غلق الشيفت بنجاح" };
+
+            return new Response
+            {
+                StatusCode = 200,
+                Message = "تم غلق الشيفت بنجاح"
+            };
         }
+
 
         public async Task<Response> GetAllShifts(ShiftSpecParams specParams)
         {

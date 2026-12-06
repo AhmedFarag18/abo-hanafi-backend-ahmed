@@ -5,6 +5,8 @@ using BrightMinds.Core.Specifications;
 using BrightMinds.Services.Dtos.ProductDtos;
 using BrightMinds.Services.Dtos.WarehouseDtos;
 using BrightMinds.Services.IServices;
+using Mapster;
+using Microsoft.AspNetCore.Http;
 using System.Net;
 using System.Security.Claims;
 

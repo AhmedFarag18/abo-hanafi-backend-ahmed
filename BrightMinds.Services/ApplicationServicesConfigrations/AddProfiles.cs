@@ -1,6 +1,16 @@
 using BrightMinds.Core.Enums;
 using BrightMinds.Core.Models;
+using BrightMinds.Services.Dtos.CategoryDtos;
+using BrightMinds.Services.Dtos.FinalProductDtos;
+using BrightMinds.Services.Dtos.IdentityDtos;
+using BrightMinds.Services.Dtos.ProductDtos;
 using BrightMinds.Services.Dtos.RawMaterialDtos;
+using BrightMinds.Services.Dtos.RecipeDtos;
+using BrightMinds.Services.Dtos.RecipeIngrediantDtos;
+using BrightMinds.Services.Dtos.SalesWarehouseWithdrawRequestDtos;
+using BrightMinds.Services.Dtos.SupplyItemDtos;
+using BrightMinds.Services.Dtos.UnitDtos;
+using BrightMinds.Services.Dtos.WarehouseDtos;
 using Mapster;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

@@ -18,5 +18,12 @@ namespace BrightMinds.Infrastructure.Repositories
         {
             return await _context.RawMaterials.AnyAsync(rawMaterial => rawMaterial.Id == id);
         }
+
+        public async Task<RawMaterial?> GetByIdWithCategoryAsync(int id)
+        {
+            return await _context.RawMaterials
+                .Include(x => x.Category)
+                .FirstOrDefaultAsync(x => x.Id == id);
+        }
     }
 }

@@ -1,3 +1,4 @@
+
 using BrightMinds.Services.Services;
 using BrightMinds.Services.IServices;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -10,15 +11,25 @@ namespace BrightMinds.Services.ApplicationServicesConfigrations
 {
     public static class AddServices
     {
-        public static IServiceCollection AddApplicationServices(this IServiceCollection services, IConfiguration configuration)
+        public static IServiceCollection AddMaterialWarehouseWorkflows(
+            this IServiceCollection services)
+        {
+            services.AddScoped<MaterialWarehouseWorkflow>();
+            return services;
+        }
+
+        public static IServiceCollection AddApplicationServices(
+            this IServiceCollection services,
+            IConfiguration configuration)
         {
             services.AddApplicationProfiles(configuration);
-            services.AddApplicationRepositories();
+            services.AddApplicationRepositories();  
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
                 options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-            }).AddJwtBearer(options =>
+            })
+            .AddJwtBearer(options =>
             {
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
@@ -28,11 +39,13 @@ namespace BrightMinds.Services.ApplicationServicesConfigrations
                     ValidAudience = configuration["JWT:ValidAudience"],
                     ValidateLifetime = true,
                     ValidateIssuerSigningKey = true,
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(configuration["JWT:Key"]!))
+                    IssuerSigningKey = new SymmetricSecurityKey(
+                        Encoding.UTF8.GetBytes(configuration["JWT:Key"]!))
                 };
             });
 
             services.AddSignalR();
+
             services.AddScoped<ITokenService, TokenService>();
             services.AddScoped<IEmailService, EmailService>();
             services.AddScoped<IRawMaterialService, RawMaterialService>();
@@ -56,7 +69,10 @@ namespace BrightMinds.Services.ApplicationServicesConfigrations
             services.AddScoped<IFinalProductSubCategoryService, FinalProductSubCategoryService>();
             services.AddScoped<IRestaurantSupplyService, RestaurantSupplyService>();
             services.AddScoped<IUnitConversionService, UnitConversionService>();
+
             services.AddScoped<MaterialWarehouseWorkflow>();
+            services.AddHttpContextAccessor();
+
             return services;
         }
     }

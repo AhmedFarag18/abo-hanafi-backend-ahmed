@@ -255,116 +255,193 @@ namespace BrightMinds.Services.Services
             };
         }
 
+
         public async Task<Response> WithdrawFromMain(MainInventoryWithdrawaDto withdrawlDto)
         {
-            var mainWarehouse = await _unitOfWork.WarehouseRepository.GetByTypeAsync(WarehouseType.MainWarehouse);
-            var subWarehouse = await _unitOfWork.WarehouseRepository.GetByTypeAsync(WarehouseType.SubWarehouse);
+            if (withdrawlDto == null ||
+                withdrawlDto.WithdrawRequests == null ||
+                !withdrawlDto.WithdrawRequests.Any())
+            {
+                return new Response
+                {
+                    StatusCode = (int)HttpStatusCode.BadRequest,
+                    Message = "من فضلك أضف العناصر المطلوب سحبها"
+                };
+            }
+
+            var mainWarehouse = await _unitOfWork.WarehouseRepository
+                .GetByTypeAsync(WarehouseType.MainWarehouse);
+
+            var subWarehouse = await _unitOfWork.WarehouseRepository
+                .GetByTypeAsync(WarehouseType.SubWarehouse);
 
             if (mainWarehouse == null)
-                return new Response()
+            {
+                return new Response
                 {
                     StatusCode = (int)HttpStatusCode.NotFound,
                     Message = "المخزن الرئيسي غير موجود"
                 };
+            }
+
             if (subWarehouse == null)
-                return new Response()
+            {
+                return new Response
                 {
                     StatusCode = (int)HttpStatusCode.NotFound,
                     Message = "المخزن الفرعي غير موجود"
                 };
+            }
 
             var withdrawItems = new List<WithdrawItem>();
             var subWarehouseItems = new List<WarehouseSuppliesInventory>();
 
             foreach (var request in withdrawlDto.WithdrawRequests)
             {
+                // الكمية المطلوبة Nullable، نحولها إلى decimal
+                decimal requestedQuantity = request.ContainerQuantity ?? 0m;
+
+                if (requestedQuantity <= 0)
+                {
+                    return new Response
+                    {
+                        StatusCode = (int)HttpStatusCode.BadRequest,
+                        Message = $"الكمية المطلوبة للعنصر {request.Id} لازم تكون أكبر من صفر"
+                    };
+                }
+
+                // البحث عن العنصر في المخزون
                 var inventoryItem = await _unitOfWork.WarehouseSuppliesInventoryRepository
-                    .GetWithSpecAsync(new WarehouseSuppliesInventorySpecifications(null, null, request.Id, false));
+                    .GetWithSpecAsync(
+                        new WarehouseSuppliesInventorySpecifications(null, null, request.Id, false));
 
                 if (inventoryItem == null)
-                    return new Response()
+                {
+                    return new Response
                     {
                         StatusCode = (int)HttpStatusCode.NotFound,
                         Message = $"العنصر {request.Id} غير موجود في المخزن الرئيسي"
                     };
+                }
 
                 if (inventoryItem.WarehouseId != mainWarehouse.Id)
-                    return new Response()
+                {
+                    return new Response
                     {
                         StatusCode = (int)HttpStatusCode.BadRequest,
                         Message = $"العنصر {request.Id} غير موجود في المخزن الرئيسي"
                     };
+                }
 
-                var rawMaterial = await _unitOfWork.RawMaterialRepository.GetAsync(inventoryItem.SupplyItem.RawMaterialId);
+                var rawMaterial = await _unitOfWork.RawMaterialRepository
+                    .GetAsync(inventoryItem.SupplyItem.RawMaterialId);
+
                 if (rawMaterial == null)
-                    return new Response()
+                {
+                    return new Response
                     {
                         StatusCode = (int)HttpStatusCode.NotFound,
                         Message = "المادة الخام غير موجودة"
                     };
+                }
 
-                if (inventoryItem.ContainerQuantity < request.ContainerQuantity)
-                    return new Response()
+                // ContainerSize من نوع decimal وليس decimal?
+                decimal containerSize = rawMaterial.ContainerSize;
+
+                if (containerSize <= 0)
+                {
+                    return new Response
                     {
                         StatusCode = (int)HttpStatusCode.BadRequest,
-                        Message = $"كمية {rawMaterial.Name} غير كافية (المتاح: {inventoryItem.ContainerQuantity} {rawMaterial.ContainerUnitName})"
+                        Message = $"حجم العبوة غير محدد للمادة {rawMaterial.Name}"
                     };
+                }
 
-                inventoryItem.ContainerQuantity -= request.ContainerQuantity;
-                inventoryItem.Quantity = (inventoryItem.ContainerQuantity ?? 0)  * (rawMaterial.ContainerSize);
+                // الكمية المتاحة في المخزن الرئيسي
+                decimal availableQuantity = inventoryItem.ContainerQuantity ?? 0m;
 
-                inventoryItem.DisplayDetails = rawMaterial.IsWeightBased ?
-                    $"{inventoryItem.ContainerQuantity:F2} {rawMaterial.ContainerUnitName} ({inventoryItem.Quantity:F3} {rawMaterial.UnitType})" :
-                    $"{inventoryItem.ContainerQuantity:F0} {rawMaterial.ContainerUnitName} = {inventoryItem.Quantity:F0} {rawMaterial.UnitType}";
+                if (availableQuantity < requestedQuantity)
+                {
+                    return new Response
+                    {
+                        StatusCode = (int)HttpStatusCode.BadRequest,
+                        Message = $"كمية {rawMaterial.Name} غير كافية (المتاح: {availableQuantity} {rawMaterial.ContainerUnitName})"
+                    };
+                }
 
-                if (inventoryItem.ContainerQuantity == 0)
+                // خصم الكمية من المخزن الرئيسي
+                decimal remainingQuantity = availableQuantity - requestedQuantity;
+
+                inventoryItem.ContainerQuantity = remainingQuantity;
+
+                inventoryItem.Quantity = remainingQuantity * containerSize;
+
+                inventoryItem.DisplayDetails = rawMaterial.IsWeightBased
+                    ? $"{remainingQuantity:F2} {rawMaterial.ContainerUnitName} ({inventoryItem.Quantity:F3} {rawMaterial.UnitType})"
+                    : $"{remainingQuantity:F0} {rawMaterial.ContainerUnitName} = {inventoryItem.Quantity:F0} {rawMaterial.UnitType}";
+
+                if (remainingQuantity == 0)
+                {
                     _unitOfWork.WarehouseSuppliesInventoryRepository.Delete(inventoryItem);
+                }
                 else
+                {
                     _unitOfWork.WarehouseSuppliesInventoryRepository.Update(inventoryItem);
+                }
+
+                // إضافة الكمية إلى المخزن الفرعي
+                decimal transferredQuantity = requestedQuantity * containerSize;
 
                 var subItem = new WarehouseSuppliesInventory
                 {
                     WarehouseId = subWarehouse.Id,
                     SupplyItemId = inventoryItem.SupplyItemId,
-                    ContainerQuantity = request.ContainerQuantity,
-                    Quantity = request.ContainerQuantity  * (rawMaterial.ContainerSize),
+
+                    ContainerQuantity = requestedQuantity,
+                    Quantity = transferredQuantity,
+
                     Price = inventoryItem.Price,
                     UnitType = rawMaterial.UnitType,
-                    DisplayDetails = rawMaterial.IsWeightBased ?
-                        $"{request.ContainerQuantity} {rawMaterial.ContainerUnitName} ({request.ContainerQuantity * rawMaterial.ContainerSize} {rawMaterial.UnitType})" :
-                        $"{request.ContainerQuantity} {rawMaterial.ContainerUnitName} = {request.ContainerQuantity * rawMaterial.ContainerSize} {rawMaterial.UnitType}"
+
+                    DisplayDetails = rawMaterial.IsWeightBased
+                        ? $"{requestedQuantity} {rawMaterial.ContainerUnitName} ({transferredQuantity} {rawMaterial.UnitType})"
+                        : $"{requestedQuantity} {rawMaterial.ContainerUnitName} = {transferredQuantity} {rawMaterial.UnitType}"
                 };
+
                 subWarehouseItems.Add(subItem);
 
+                // تسجيل تفاصيل السحب
                 withdrawItems.Add(new WithdrawItem
                 {
                     Name = rawMaterial.Name,
-                    ContainerQuantity = request.ContainerQuantity,
-                    Quantity = request.ContainerQuantity * (rawMaterial.ContainerSize),
+                    ContainerQuantity = requestedQuantity,
+                    Quantity = transferredQuantity,
                     UnitType = rawMaterial.UnitType,
                     DisplayDetails = subItem.DisplayDetails
                 });
             }
 
-            await _unitOfWork.WarehouseSuppliesInventoryRepository.AddInventoryItems(subWarehouseItems);
+            // إضافة العناصر للمخزن الفرعي
+            await _unitOfWork.WarehouseSuppliesInventoryRepository
+                .AddInventoryItems(subWarehouseItems);
 
-            var claims = _contextAccessor.HttpContext?.User?.Claims;
-            var firstName = claims?.FirstOrDefault(c => c.Type == "FirstName")?.Value;
-            var lastName = claims?.FirstOrDefault(c => c.Type == "LastName")?.Value;
+            var user = _contextAccessor.HttpContext?.User;
 
             var withdrawHistory = new WithdrawHistory
             {
                 WarehouseId = mainWarehouse.Id,
                 NumberOfItems = withdrawlDto.WithdrawRequests.Count,
                 RecipientName = withdrawlDto.RecipientName,
-                UserId = _contextAccessor.HttpContext?.User?.FindFirstValue(ClaimTypes.NameIdentifier),
+                UserId = user?.FindFirstValue(ClaimTypes.NameIdentifier),
                 Date = DateTime.UtcNow,
                 WithdrawItems = withdrawItems
             };
+
             await _unitOfWork.WithdrawHistoryRepository.Add(withdrawHistory);
+
             await _unitOfWork.CompleteAsync();
 
-            return new Response()
+            return new Response
             {
                 StatusCode = (int)HttpStatusCode.OK,
                 Message = "تم السحب للمخزن الفرعي بنجاح"

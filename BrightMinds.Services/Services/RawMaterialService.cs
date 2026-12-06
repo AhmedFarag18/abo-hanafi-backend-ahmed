@@ -335,7 +335,7 @@ namespace BrightMinds.Services.Services
 
         public async Task<Response> GetByIdAsync(int id)
         {
-            var rawMaterial = await _unitOfWork.RawMaterialRepository.GetAsync(id);
+            var rawMaterial = await _unitOfWork.RawMaterialRepository.GetByIdWithCategoryAsync(id);
             if (rawMaterial == null)
                 return new Response()
                 {
